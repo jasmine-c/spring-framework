@@ -85,7 +85,6 @@ public abstract class AbstractJacksonEncoder<T extends ObjectMapper> extends Jac
 
 	private final List<MediaType> streamingMediaTypes = new ArrayList<>(1);
 
-
 	/**
 	 * Construct a new instance with the provided {@link MapperBuilder builder}
 	 * customized with the {@link tools.jackson.databind.JacksonModule}s found
@@ -175,7 +174,7 @@ public abstract class AbstractJacksonEncoder<T extends ObjectMapper> extends Jac
 							value, bufferFactory, hintsToUse, sequenceWriter, byteBuilder, EMPTY_BYTES, separator));
 				}
 				else {
-					JsonArrayJoinHelper helper = new JsonArrayJoinHelper();
+					JacksonArrayEncoder helper = createArrayEncoder();
 
 					// Do not prepend JSON array prefix until first signal is known, onNext vs onError
 					// Keeps response not committed for error handling
@@ -415,8 +414,16 @@ public abstract class AbstractJacksonEncoder<T extends ObjectMapper> extends Jac
 		return parameter.getMethodAnnotation(annotType);
 	}
 
+	/**
+	 * Subclasses can use this method to modify how a json array response will be wrapped
+	 * This allows to override the default wrapping provided by {@link JsonArrayJoinHelper}
+	 * @return a {@link JacksonArrayEncoder} to be used for encoding a json array response
+	 */
+	protected JacksonArrayEncoder createArrayEncoder() {
+		return new JsonArrayJoinHelper();
+	}
 
-	private static class JsonArrayJoinHelper {
+	private static class JsonArrayJoinHelper implements JacksonArrayEncoder {
 
 		private static final byte[] COMMA_SEPARATOR = {','};
 

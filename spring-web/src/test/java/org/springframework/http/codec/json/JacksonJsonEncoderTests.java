@@ -18,8 +18,10 @@ package org.springframework.http.codec.json;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -28,13 +30,17 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DefaultTyping;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.jsontype.DefaultBaseTypeLimitingValidator;
 
 import org.springframework.core.ResolvableType;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.testfixture.codec.AbstractEncoderTests;
 import org.springframework.http.MediaType;
+import org.springframework.http.codec.JacksonArrayEncoder;
 import org.springframework.http.codec.json.JacksonViewBean.MyJacksonView1;
 import org.springframework.http.codec.json.JacksonViewBean.MyJacksonView3;
 import org.springframework.http.converter.json.MappingJacksonValue;
@@ -254,6 +260,74 @@ class JacksonJsonEncoderTests extends AbstractEncoderTests<JacksonJsonEncoder> {
 		);
 	}
 
+	@Test
+	void encodeArrayWithWrapperObject() {
+		ArrayList<WrapperObjectPojo> inputs = new ArrayList<>(List.of(
+				new WrapperObjectPojo("foo", "bar"),
+				new WrapperObjectPojo("foofoo", "barbar")));
+
+		JsonMapper mapper = JsonMapper.builder()
+				.activateDefaultTyping(
+						new DefaultBaseTypeLimitingValidator(),
+						DefaultTyping.NON_FINAL,
+						JsonTypeInfo.As.WRAPPER_OBJECT)
+				.build();
+
+		JacksonJsonEncoder encoder = new JacksonJsonEncoderWithArrayEncoder();
+
+		Flux<DataBuffer> result = encoder.encode(Flux.fromIterable(inputs), this.bufferFactory,
+				ResolvableType.forClass(WrapperObjectPojo.class), MimeTypeUtils.APPLICATION_JSON, Collections.emptyMap());
+
+		StringBuilder sb = new StringBuilder();
+
+		StepVerifier.create(result.doOnNext(dataBuffer -> sb.append(dataBuffer.toString(StandardCharsets.UTF_8))))
+				.consumeNextWith(expectString("{\"java.util.ArrayList\":[{\"WrapperObjectPojo\":{\"foo\":\"foo\",\"bar\":\"bar\"}}"))
+				.consumeNextWith(expectString(",{\"WrapperObjectPojo\":{\"foo\":\"foofoo\",\"bar\":\"barbar\"}}"))
+				.consumeNextWith(expectString("]}"))
+				.expectComplete()
+				.verify(Duration.ofSeconds(5));
+
+		assertThat(mapper.readValue(sb.toString(), new TypeReference<ArrayList<WrapperObjectPojo>>() {})).isEqualTo(inputs);
+	}
+
+	private static class JacksonJsonEncoderWithArrayEncoder extends JacksonJsonEncoder {
+		@Override
+		protected JacksonArrayEncoder createArrayEncoder() {
+			return new WrapperObjectArrayEncoder();
+		}
+		private static class WrapperObjectArrayEncoder implements JacksonArrayEncoder {
+
+			private static final byte[] EMPTY_BYTES = new byte[0];
+
+			private static final byte[] COMMA_SEPARATOR = {','};
+
+			private static final byte[] OPEN_BRACKET = "{\"java.util.ArrayList\":[".getBytes(StandardCharsets.UTF_8);
+
+			private static final byte[] CLOSE_BRACKET = "]}".getBytes(StandardCharsets.UTF_8);
+
+			private boolean firstItemEmitted;
+
+			public byte[] getDelimiter() {
+				if (this.firstItemEmitted) {
+					return COMMA_SEPARATOR;
+				}
+				this.firstItemEmitted = true;
+				return EMPTY_BYTES;
+			}
+
+			public byte[] getPrefix() {
+				return (this.firstItemEmitted ? EMPTY_BYTES : OPEN_BRACKET);
+			}
+
+			public byte[] getSuffix() {
+				return CLOSE_BRACKET;
+			}
+
+		}
+	}
+
+	@JsonTypeInfo(include = JsonTypeInfo.As.WRAPPER_OBJECT, use = JsonTypeInfo.Id.SIMPLE_NAME)
+	private record WrapperObjectPojo(String foo, String bar) {}
 
 	@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
 	private static class ParentClass {
